@@ -133,7 +133,7 @@ allow a 100 MiB single-shot upload.
 ### Use prebuilt images
 
 Set `TRACEOPTIX_WEB_IMAGE` and `TRACEOPTIX_WORKER_IMAGE` to the release's images, for example
-`docker.io/nityanarayan44/traceoptix-web:0.1.0-rc.2` and `docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.2`
+`docker.io/nityanarayan44/traceoptix-web:0.1.0-rc.3` and `docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.3`
 (public on Docker Hub; no login needed). Pin immutable release tags or digests rather than
 `latest`.
 For an image-archive delivery, run `docker load` first, use its exact tags, set

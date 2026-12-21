@@ -55,7 +55,7 @@ Both are public. Each release is an exact version (`MAJOR.MINOR.PATCH`, optional
 release candidate may cover one, named in its release notes. Web and worker always run the same version. Install an exact
 version, not `latest`, so a restart never changes what runs.
 
-This guide is for release **0.1.0-rc.2**. Its `compose.yaml` names that version's images, so nothing
+This guide is for release **0.1.0-rc.3**. Its `compose.yaml` names that version's images, so nothing
 else is needed to install it.
 
 Compose also pulls four standard images, pinned in `compose.yaml`: `postgres:17-alpine`,
@@ -69,7 +69,7 @@ administrator's sign-in:
 
 ```bash
 mkdir traceoptix && cd traceoptix
-curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/v0.1.0-rc.2/run-setup.sh
+curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/v0.1.0-rc.3/run-setup.sh
 sh run-setup.sh
 ```
 
@@ -94,7 +94,7 @@ below; read the script before running it if you prefer, it is short.
 ```bash
 # 1. Get this release's compose.yaml into an empty folder
 mkdir traceoptix && cd traceoptix
-curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/v0.1.0-rc.2/compose.yaml
+curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/v0.1.0-rc.3/compose.yaml
 
 # 2. Download the images and start (a few minutes the first time)
 docker compose pull
@@ -106,7 +106,7 @@ docker compose logs bootstrap-admin
 ```
 
 Or clone this repository at the release tag instead of downloading one file:
-`git clone --branch v0.1.0-rc.2 https://github.com/traceoptix/traceoptix-web-app.git traceoptix`.
+`git clone --branch v0.1.0-rc.3 https://github.com/traceoptix/traceoptix-web-app.git traceoptix`.
 
 Open `http://localhost:3000` (or this machine's address on port 3000), sign in with the printed
 email and password, and choose a new password. Then activate the free tier under

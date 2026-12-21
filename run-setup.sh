@@ -11,7 +11,7 @@ set -eu
 
 # Written by the release export, like compose.yaml's image pins. A copy outside a release keeps
 # the placeholder and then only works with a compose.yaml already in the folder.
-VERSION="${TRACEOPTIX_VERSION:-0.1.0-rc.2}"
+VERSION="${TRACEOPTIX_VERSION:-0.1.0-rc.3}"
 RELEASES="https://github.com/traceoptix/traceoptix-web-app/releases/download"
 # The MCP package version this release was tested with (PRD 10 MCP-18), also written by the
 # export. Unreplaced, the settings name the package without a version.
