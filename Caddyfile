@@ -1,0 +1,25 @@
+{
+  email {$ACME_EMAIL}
+}
+
+{$TRACEOPTIX_DOMAIN} {
+  encode zstd gzip
+  # Stored files on the app's own origin (PRD 20 DST-20), as the base kit's proxy serves them:
+  # links are presigned for this host when S3_PUBLIC_ENDPOINT is left at `same-origin`. The
+  # original Host header is kept, because every presigned signature covers it.
+  handle /{$BLOB_BUCKET}/* {
+    reverse_proxy rustfs:9000
+  }
+  handle {
+    reverse_proxy web:3000
+  }
+}
+
+{$TRACEOPTIX_STORAGE_DOMAIN} {
+  # Object traffic only, for installations whose S3_PUBLIC_ENDPOINT names this host. RustFS
+  # serves its admin API and console on the S3 port; nothing in a browser or CI needs them, and
+  # rustfs-init reaches them on the internal network.
+  @administration path /rustfs/admin/* /minio/admin/* /rustfs/console*
+  respond @administration 404
+  reverse_proxy rustfs:9000
+}

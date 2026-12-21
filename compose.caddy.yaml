@@ -1,0 +1,37 @@
+# Optional production overlay: automatic HTTPS for the app and its S3 endpoint.
+# Keep the web and RustFS host bindings on 127.0.0.1 when this is enabled so Caddy
+# is the only public entry point.
+services:
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env}
+      TRACEOPTIX_DOMAIN: ${TRACEOPTIX_DOMAIN:?Set TRACEOPTIX_DOMAIN in .env}
+      TRACEOPTIX_STORAGE_DOMAIN: ${TRACEOPTIX_STORAGE_DOMAIN:?Set TRACEOPTIX_STORAGE_DOMAIN in .env}
+      BLOB_BUCKET: ${BLOB_BUCKET:-traceoptix-artifacts}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  caddy-data:
+  caddy-config:

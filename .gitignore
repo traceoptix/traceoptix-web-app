@@ -1,0 +1,8 @@
+# Your settings and secrets: never commit them.
+.env
+.env.*
+!.env.example
+# Backups and image archives made with the README's commands.
+*.dump
+*.tgz
+*.tar

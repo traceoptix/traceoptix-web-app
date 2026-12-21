@@ -1,0 +1,498 @@
+name: traceoptix-enterprise
+
+x-app-environment: &app-environment
+  NODE_ENV: production
+  TRACEOPTIX_DEPLOYMENT_MODE: enterprise
+  TRACEOPTIX_LICENSING_ENDPOINT: ${TRACEOPTIX_LICENSING_ENDPOINT:-}
+  # Optional (PRD 21 LRQ-34): the image has the vendor's licensing address and public key built in;
+  # set these only to override them. The address can also be changed in the app (LRQ-07).
+  TRACEOPTIX_LICENSE_PUBLIC_KEY: ${TRACEOPTIX_LICENSE_PUBLIC_KEY:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  # Secrets (DATABASE_URL, REDIS_URL, S3_SECRET_ACCESS_KEY, AUTH_SECRET, the token key) are not
+  # here: each service reads them from its own directory of the setup volume (PRD 20 DST-19).
+  BLOB_DRIVER: s3
+  BLOB_BUCKET: ${BLOB_BUCKET:-traceoptix-artifacts}
+  S3_ENDPOINT: http://rustfs:9000
+  # `same-origin`: links to stored files use the address the client reached, and the proxy routes
+  # /<bucket>/ to storage (DST-20). Existing installations with a storage hostname keep theirs.
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-same-origin}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY_ID: ${TRACEOPTIX_S3_ACCESS_KEY_ID:-traceoptix-runtime}
+  S3_FORCE_PATH_STYLE: "true"
+  TRACEOPTIX_PERSONAL_ACCESS_ENABLED: ${TRACEOPTIX_PERSONAL_ACCESS_ENABLED:-true}
+  TRACEOPTIX_DB_WEB_CONNECTIONS: ${TRACEOPTIX_DB_WEB_CONNECTIONS:-10}
+  TRACEOPTIX_DB_WORKER_CONNECTIONS: ${TRACEOPTIX_DB_WORKER_CONNECTIONS:-5}
+  TRACEOPTIX_WORKER_MAINTENANCE: "false"
+  TRACEOPTIX_RETENTION_MONTHS: ${TRACEOPTIX_RETENTION_MONTHS:-12}
+  TRACEOPTIX_RETENTION_MODE: ${TRACEOPTIX_RETENTION_MODE:-dry-run}
+  TRACEOPTIX_STAGING_RETENTION_DAYS: ${TRACEOPTIX_STAGING_RETENTION_DAYS:-7}
+  TRACEOPTIX_DISPATCH_RETENTION_DAYS: ${TRACEOPTIX_DISPATCH_RETENTION_DAYS:-30}
+  TRACEOPTIX_PARTITION_LOOKAHEAD: ${TRACEOPTIX_PARTITION_LOOKAHEAD:-2}
+  TRACEOPTIX_UPLOAD_MAX_ARTIFACT_BYTES: ${TRACEOPTIX_UPLOAD_MAX_ARTIFACT_BYTES:-524288000}
+  TRACEOPTIX_UPLOAD_MAX_RUN_BYTES: ${TRACEOPTIX_UPLOAD_MAX_RUN_BYTES:-5368709120}
+  TRACEOPTIX_BUNDLE_CONCURRENCY: ${TRACEOPTIX_BUNDLE_CONCURRENCY:-2}
+  TRACEOPTIX_BUNDLE_MEMORY_BUDGET_BYTES: ${TRACEOPTIX_BUNDLE_MEMORY_BUDGET_BYTES:-1073741824}
+  TRACEOPTIX_BUNDLE_TEMP_BUDGET_BYTES: ${TRACEOPTIX_BUNDLE_TEMP_BUDGET_BYTES:-12884901888}
+  TRACEOPTIX_UPLOAD_MAX_SINGLE_SHOT_BYTES: ${TRACEOPTIX_UPLOAD_MAX_SINGLE_SHOT_BYTES:-104857600}
+  MAX_OUTPUT_CHARS: ${MAX_OUTPUT_CHARS:-200000}
+  OUTPUT_READ_CHARS: ${OUTPUT_READ_CHARS:-64000}
+  MAX_STACK_CHARS: ${MAX_STACK_CHARS:-64000}
+  MAX_MESSAGE_CHARS: ${MAX_MESSAGE_CHARS:-8000}
+  OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-traceoptix}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+# Each consuming service mounts only its own directory of the setup volume here, and joins the
+# group that may read it. The setup job (in the worker image) writes those directories.
+x-secrets-group: &secrets-group
+  group_add:
+    - "10500"
+
+# Exports every file in the service's secrets directory as the variable it is named after, then
+# runs the service's command. Nothing secret is in the container's configuration, so neither
+# `docker inspect` nor `compose config` shows it (acceptance 16).
+x-load-secrets: &load-secrets
+  entrypoint:
+    - /bin/sh
+    - -c
+    - 'for f in /run/secrets/traceoptix/*; do [ -f "$$f" ] && export "$${f##*/}=$$(cat "$$f")"; done; exec "$$@"'
+    - load-secrets
+
+x-container-defaults: &container-defaults
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-maintenance-environment: &maintenance-environment
+  TRACEOPTIX_DB_MAINTENANCE_CONNECTIONS: ${TRACEOPTIX_DB_MAINTENANCE_CONNECTIONS:-2}
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  TRACEOPTIX_RETENTION_MONTHS: ${TRACEOPTIX_RETENTION_MONTHS:-12}
+  TRACEOPTIX_RETENTION_MODE: ${TRACEOPTIX_RETENTION_MODE:-dry-run}
+  TRACEOPTIX_STAGING_RETENTION_DAYS: ${TRACEOPTIX_STAGING_RETENTION_DAYS:-7}
+  TRACEOPTIX_DISPATCH_RETENTION_DAYS: ${TRACEOPTIX_DISPATCH_RETENTION_DAYS:-30}
+  TRACEOPTIX_PARTITION_LOOKAHEAD: ${TRACEOPTIX_PARTITION_LOOKAHEAD:-2}
+
+services:
+  setup:
+    # First on every start (PRD 20 DST-19): generates missing secrets, reuses stored ones, lets a
+    # value in .env win, and stops rather than generate over existing data whose secrets are lost.
+    # Root, because the database directory is mode 0700, but with every capability dropped except
+    # reading through permissions, no network, and the data volumes read-only.
+    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
+    restart: "no"
+    user: "0:10500"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt:
+      - no-new-privileges:true
+    command: ["node", "dist/scripts/setup.js"]
+    healthcheck:
+      disable: true
+    environment:
+      NODE_ENV: production
+      TRACEOPTIX_URL: ${TRACEOPTIX_URL:-}
+      AUTH_URL: ${AUTH_URL:-}
+      POSTGRES_DB: ${POSTGRES_DB:-traceoptix}
+      # Optional overrides: unset or a template placeholder means "generate or reuse".
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      TRACEOPTIX_DB_MIGRATION_PASSWORD: ${TRACEOPTIX_DB_MIGRATION_PASSWORD:-}
+      TRACEOPTIX_DB_WEB_PASSWORD: ${TRACEOPTIX_DB_WEB_PASSWORD:-}
+      TRACEOPTIX_DB_WORKER_PASSWORD: ${TRACEOPTIX_DB_WORKER_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      RUSTFS_ROOT_PASSWORD: ${RUSTFS_ROOT_PASSWORD:-}
+      TRACEOPTIX_S3_SECRET_ACCESS_KEY: ${TRACEOPTIX_S3_SECRET_ACCESS_KEY:-}
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      TRACEOPTIX_TOKEN_SIGNING_KEY: ${TRACEOPTIX_TOKEN_SIGNING_KEY:-}
+    volumes:
+      - setup:/setup
+      - postgres-data:/inspect/postgres:ro
+      - rustfs-data:/inspect/rustfs:ro
+    logging:
+      driver: json-file
+
+  postgres:
+    <<: [*container-defaults, *secrets-group]
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    command:
+      [
+        "postgres",
+        "-c",
+        "shared_preload_libraries=pg_stat_statements",
+        "-c",
+        "compute_query_id=auto",
+        "-c",
+        "track_io_timing=on",
+      ]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-traceoptix}
+      POSTGRES_PASSWORD_FILE: /run/secrets/traceoptix/POSTGRES_PASSWORD
+      POSTGRES_DB: ${POSTGRES_DB:-traceoptix}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - &setup-postgres
+        type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/postgres
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    <<: *container-defaults
+    image: ${REDIS_IMAGE:-redis:8.4-alpine}
+    # The password reaches Redis as configuration on stdin, so it is in neither the container's
+    # configuration nor its process list.
+    command:
+      - /bin/sh
+      - -c
+      - 'printf "appendonly yes\nrequirepass %s\n" "$$(cat /run/secrets/traceoptix/REDIS_PASSWORD)" | exec docker-entrypoint.sh redis-server -'
+    volumes:
+      - redis-data:/data
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/redis
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'REDISCLI_AUTH="$$(cat /run/secrets/traceoptix/REDIS_PASSWORD)" redis-cli ping | grep -q PONG',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  db-provision:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-traceoptix}
+      PGUSER: ${POSTGRES_USER:-traceoptix}
+      TRACEOPTIX_DB_MIGRATION_USER: traceoptix_migrate
+      TRACEOPTIX_DB_WEB_USER: traceoptix_web
+      TRACEOPTIX_DB_WORKER_USER: traceoptix_worker
+    <<: *load-secrets
+    volumes:
+      - &provisioning
+        type: volume
+        source: setup
+        target: /config
+        read_only: true
+        volume:
+          subpath: provisioning
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/db-provision
+    command:
+      ["psql", "-X", "-f", "/config/postgres-observability.sql", "-f", "/config/postgres-roles.sql"]
+
+  rustfs:
+    <<: [*container-defaults, *secrets-group]
+    # Pinned: storage isolation is a property of the server version, verified for this one and
+    # re-proven by rustfs-init on every start. Raise it only with a release that names the new one.
+    image: ${RUSTFS_IMAGE:-rustfs/rustfs:1.1.0}
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ROOT_USER:-traceoptix}
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/traceoptix/RUSTFS_SECRET_KEY
+      RUSTFS_CONSOLE_ENABLE: ${RUSTFS_CONSOLE_ENABLE:-false}
+    # Browsers and CI reach storage through the proxy on the app's own port (DST-20). The S3 port
+    # stays on loopback for operators; installations that published it (RUSTFS_API_BIND=0.0.0.0
+    # in their .env, with S3_PUBLIC_ENDPOINT pointing at it) keep working unchanged.
+    ports:
+      - "${RUSTFS_API_BIND:-127.0.0.1}:${RUSTFS_API_PORT:-9000}:9000"
+      - "${RUSTFS_CONSOLE_BIND:-127.0.0.1}:${RUSTFS_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - rustfs-data:/data
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/rustfs
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  rustfs-init:
+    # Same pinned image: it ships sh and a SigV4-capable curl, so provisioning needs no separate
+    # client image to track.
+    image: ${RUSTFS_IMAGE:-rustfs/rustfs:1.1.0}
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    <<: [*secrets-group, *load-secrets]
+    environment:
+      RUSTFS_ROOT_USER: ${RUSTFS_ROOT_USER:-traceoptix}
+      BLOB_BUCKET: ${BLOB_BUCKET:-traceoptix-artifacts}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      TRACEOPTIX_S3_ACCESS_KEY_ID: ${TRACEOPTIX_S3_ACCESS_KEY_ID:-traceoptix-runtime}
+      # Browsers may use presigned URLs cross-origin only from the app's own origin. Through the
+      # kit's proxy they are same-origin and need no CORS at all; the rule serves installations
+      # with a separate storage hostname.
+      TRACEOPTIX_STORAGE_CORS_ORIGIN: ${TRACEOPTIX_URL:-${AUTH_URL:-http://localhost:3000}}
+    volumes:
+      - *provisioning
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/rustfs-init
+    command: ["/bin/sh", "/config/rustfs-init.sh"]
+
+  migrate:
+    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    <<: [*secrets-group, *load-secrets]
+    environment: *maintenance-environment
+    volumes:
+      - &secrets-migrate
+        type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/migrate
+    command: ["node", "dist/scripts/migrate.js"]
+    # The worker image's health check reads the ingest loop's heartbeat, which this process
+    # never writes (PRD 20 DST-11).
+    healthcheck:
+      disable: true
+    depends_on:
+      db-provision:
+        condition: service_completed_successfully
+
+  db-grants:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: "no"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-traceoptix}
+      PGUSER: traceoptix_migrate
+      TRACEOPTIX_DB_WEB_USER: traceoptix_web
+      TRACEOPTIX_DB_WORKER_USER: traceoptix_worker
+    <<: *load-secrets
+    volumes:
+      - *provisioning
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/db-grants
+    command: ["psql", "-X", "-f", "/config/postgres-runtime-grants.sql"]
+
+  bootstrap-admin:
+    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    <<: [*secrets-group, *load-secrets]
+    command: ["node", "dist/scripts/bootstrap-admin.js"]
+    volumes:
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/bootstrap-admin
+    # The worker image's health check reads the ingest loop's heartbeat, which this process
+    # never writes (PRD 20 DST-11).
+    healthcheck:
+      disable: true
+    environment:
+      NODE_ENV: production
+      TRACEOPTIX_DEPLOYMENT_MODE: enterprise
+      # Optional: with none listed, the first administrator is the built-in first-login account.
+      TRACEOPTIX_SUPER_ADMIN_EMAILS: ${TRACEOPTIX_SUPER_ADMIN_EMAILS:-}
+      AUTH_ALLOWED_DOMAINS: ${AUTH_ALLOWED_DOMAINS:-}
+      TRACEOPTIX_BOOTSTRAP_ADMIN_EMAIL: ${TRACEOPTIX_BOOTSTRAP_ADMIN_EMAIL:-}
+      TRACEOPTIX_BOOTSTRAP_ADMIN_NAME: ${TRACEOPTIX_BOOTSTRAP_ADMIN_NAME:-Installation administrator}
+      TRACEOPTIX_BOOTSTRAP_ADMIN_PASSWORD: ${TRACEOPTIX_BOOTSTRAP_ADMIN_PASSWORD:-}
+      # First login (PRD 20 DST-17): with no password set, a random one is generated and printed
+      # once in this job's log. Only developer setups (pnpm docker:*) set this to accept the
+      # documented local default.
+      TRACEOPTIX_LOCAL_DEVELOPMENT: ${TRACEOPTIX_LOCAL_DEVELOPMENT:-}
+    depends_on:
+      db-grants:
+        condition: service_completed_successfully
+
+  maintenance:
+    <<: [*container-defaults, *secrets-group, *load-secrets]
+    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
+    environment: *maintenance-environment
+    volumes:
+      - *secrets-migrate
+    command: ["node", "dist/scripts/maintenance.js"]
+    # The worker image's health check reads the ingest loop's heartbeat, which this process
+    # never writes (PRD 20 DST-11).
+    healthcheck:
+      disable: true
+    depends_on:
+      db-grants:
+        condition: service_completed_successfully
+    stop_grace_period: 150s
+
+  web:
+    <<: [*container-defaults, *secrets-group, *load-secrets]
+    image: ${TRACEOPTIX_WEB_IMAGE:-traceoptix-web:local}
+    pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
+    command: ["node", "src/apps/web/server.js"]
+    volumes:
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/web
+    environment:
+      <<: *app-environment
+      # Optional (DST-21). Unset: the installation answers on whatever address it is reached at
+      # and warns about it. TRACEOPTIX_URL is the documented name; AUTH_URL is kept for upgrades.
+      AUTH_URL: ${TRACEOPTIX_URL:-${AUTH_URL:-}}
+      TRACEOPTIX_BRAND_NAME: ${TRACEOPTIX_BRAND_NAME:-TRACE OPTIX}
+      AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID:-}
+      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:-}
+      AUTH_ALLOWED_DOMAINS: ${AUTH_ALLOWED_DOMAINS:-}
+      AUTH_DEV_LOGIN: "false"
+      TRACEOPTIX_HEALTH_TOKEN: ${TRACEOPTIX_HEALTH_TOKEN:-}
+      TRACEOPTIX_SUPER_ADMIN_EMAILS: ${TRACEOPTIX_SUPER_ADMIN_EMAILS:-}
+      TRACEOPTIX_SUPER_ADMIN_EMAIL: ${TRACEOPTIX_SUPER_ADMIN_EMAIL:-}
+    # Not published: clients reach web through `proxy`, on the same port as before.
+    depends_on:
+      bootstrap-admin:
+        condition: service_completed_successfully
+      db-grants:
+        condition: service_completed_successfully
+      rustfs-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  worker:
+    <<: [*container-defaults, *secrets-group, *load-secrets]
+    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
+    command: ["node", "dist/src/index.js"]
+    volumes:
+      - type: volume
+        source: setup
+        target: /run/secrets/traceoptix
+        read_only: true
+        volume:
+          subpath: services/worker
+    environment:
+      <<: *app-environment
+    depends_on:
+      db-grants:
+        condition: service_completed_successfully
+      rustfs-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 45s
+
+  proxy:
+    # One port for everything (PRD 20 DST-20): the app, and stored files under /<bucket>/ with the
+    # client's Host passed through untouched, because every presigned signature covers it. Only
+    # that path reaches storage, so its admin API and console are never exposed here. Caddy
+    # replaces any X-Forwarded-* a client sends rather than trusting it.
+    <<: *container-defaults
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    configs:
+      - source: proxy
+        target: /etc/caddy/Caddyfile
+    ports:
+      - "${TRACEOPTIX_BIND:-0.0.0.0}:${TRACEOPTIX_PORT:-3000}:3000"
+    depends_on:
+      web:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+
+configs:
+  proxy:
+    content: |
+      {
+        admin off
+        auto_https off
+      }
+      :3000 {
+        handle /${BLOB_BUCKET:-traceoptix-artifacts}/* {
+          reverse_proxy rustfs:9000
+        }
+        handle {
+          reverse_proxy web:3000
+        }
+      }
+
+volumes:
+  # Generated secrets and provisioning files (DST-19). Back it up with the data volumes: the
+  # database and storage cannot be opened without the secrets they were created with.
+  setup:
+  postgres-data:
+  redis-data:
+  rustfs-data:
