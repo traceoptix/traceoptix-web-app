@@ -47,7 +47,7 @@ The database provisioning SQL and the storage init script ship inside the worker
 - At least 2 GB of memory for a small installation, plus upload headroom
 - Persistent disk sized for PostgreSQL and retained report/attachment objects
 - Two DNS names when using bundled HTTPS: one for TraceOptix and one for object storage
-- A Standard bootstrap administrator (see [setup](README.md#first-standard-administrator)), or a Google OAuth client for SSO
+- A Standard bootstrap administrator (see [First administrator](README.md#first-administrator)), or a Google OAuth client for SSO
 - Outbound HTTPS access for OAuth, container/image downloads, and certificate issuance
 - Inbound ports 80 and 443 when using Caddy; SSH should be restricted separately
 
