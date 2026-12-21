@@ -17,6 +17,7 @@ generated on the first run.
 - [HTTPS on a server](#https-on-a-server)
 - [First administrator](#first-administrator)
 - [Google sign-in (optional)](#google-sign-in-optional)
+- [AI assistants (MCP)](#ai-assistants-mcp)
 - [Everyday commands](#everyday-commands)
 - [Upgrades](#upgrades)
 - [Backups](#backups)
@@ -249,6 +250,84 @@ client: the images contain no Google credentials, by design.
 
 Keep the client secret in `.env` only (mode `600`); rotate it in Google Cloud and update `.env` if
 it is ever exposed. The same guide is in the app at `/docs/configuration/sso`.
+
+## AI assistants (MCP)
+
+TraceOptix connects an AI client (Claude Desktop, Claude Code, VS Code, ChatGPT) to your installation over MCP, so you can ask about your test history in plain language and get answers from
+the recorded evidence:
+
+- *Why did last night's build fail, and since when has that test been failing?*
+- *Which tests are flaky on `main` this month, and who owns them?*
+- *Compare these two runs: what newly failed, what was fixed?*
+- *Show me the history and captured output of this test.*
+- *How many tests are quarantined in this project?*
+
+With your approval, and only with a token that grants it, it can also act: triage a failure,
+link an issue, quarantine a test, record a run or release verdict, or publish a report.
+
+**How it stays safe**
+
+- It acts **as you**, with your own personal access token. Every call is checked against the
+  token's grants and your current role, so it can never see or do more than you can in the app.
+- Write tools need explicit grants on the token, and TraceOptix instructs the assistant to show you each target and action for approval first. Most clients also ask before any tool runs.
+- A super administrator can pause an organisation's access at any time.
+- Test names and output are passed to the assistant as untrusted data, never as instructions.
+- **Where data goes:** from your installation to the AI client you choose, and from there to
+  that client's model provider. Nothing is sent to the TraceOptix vendor.
+
+**How it fits together.** The tools run in your installation's web app, which checks every call.
+Each AI client reaches them through a small local connector, `@traceoptix/mcp`: the client starts
+it over stdio, and it forwards each tool call to your installation over HTTPS with that user's
+token. So the connector runs on each user's own machine, beside their AI client, including this
+server if you also use TraceOptix from it. That machine needs Node.js 22 or later; nothing extra
+runs on the server.
+
+**Connect, on each user's machine**
+
+1. Sign in, then create a personal access token at `<your address>/preferences/personal-access`.
+   Grant only the projects and actions you want the assistant to have. Never share a token between
+   people or machines.
+2. Get the settings for your installation:
+
+   ```bash
+   sh run-setup.sh --mcp     # on the server; prints settings, changes nothing
+   ```
+
+   They look like this:
+
+   ```json
+   {
+     "mcpServers": {
+       "traceoptix": {
+         "command": "npx",
+         "args": ["-y", "@traceoptix/mcp@0.2.0"],
+         "env": {
+           "TRACEOPTIX_URL": "https://traceoptix.example.com",
+           "TRACEOPTIX_PAT": "PASTE_YOUR_OWN_TOKEN_HERE"
+         }
+       }
+     }
+   }
+   ```
+
+3. Add them to your client, with your token in place of the placeholder:
+
+   | Client | Where |
+   | --- | --- |
+   | Claude Desktop | Settings → Developer → Edit Config (`claude_desktop_config.json`); restart. |
+   | Claude Code | A user-level MCP server entry; keep the token out of shared project files. |
+   | VS Code | `MCP: Open User Configuration`; the same entry under `"servers"`, with `"type": "stdio"`. |
+   | ChatGPT | Through OpenAI's Secure MCP Tunnel, which runs the same command locally. |
+
+4. Ask the assistant to run `connection_info`: it confirms your user, organisation and grants.
+
+**HTTPS is required** for every machine except the server itself. The token travels on every
+call, so the connector refuses plain `http://` except to `localhost`, where the settings add
+`TRACEOPTIX_ALLOW_LOCAL_HTTP=true`. Other people's machines need the installation served over
+HTTPS (see [HTTPS on a server](#https-on-a-server)) and `TRACEOPTIX_URL` set to that address.
+
+The full guide, including every tool and the permission each needs, is in the app at
+`/docs/integrations/mcp`.
 
 ## Everyday commands
 

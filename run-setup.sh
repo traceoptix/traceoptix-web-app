@@ -2,6 +2,7 @@
 # TraceOptix — install or start a self-hosted installation in one go (PRD 20 DST-25).
 #
 #   sh run-setup.sh [--dir DIR] [--port PORT] [--url https://traceoptix.example.com] [--version V]
+#   sh run-setup.sh --mcp      print the AI-assistant (MCP) settings again; changes nothing
 #
 # Every step is a README command; this only runs them in order, with the checks first. Safe to
 # re-run: an existing compose.yaml and .env are kept, and secrets persist in the setup volume.
@@ -12,12 +13,16 @@ set -eu
 # the placeholder and then only works with a compose.yaml already in the folder.
 VERSION="${TRACEOPTIX_VERSION:-0.1.0-rc.2}"
 RELEASES="https://github.com/traceoptix/traceoptix-web-app/releases/download"
+# The MCP package version this release was tested with (PRD 10 MCP-18), also written by the
+# export. Unreplaced, the settings name the package without a version.
+MCP_VERSION="${TRACEOPTIX_MCP_VERSION:-0.2.0}"
 NEED_ENGINE="26.0.0"
 NEED_COMPOSE="2.30.0"
 
 DIR="."
 PORT=""
 URL=""
+MCP_ONLY=""
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -34,6 +39,7 @@ Usage: sh run-setup.sh [options]
   --port PORT    port to serve on (default 3000); saved to .env as TRACEOPTIX_PORT
   --url URL      public address, e.g. https://traceoptix.example.com; saved as TRACEOPTIX_URL
   --version V    release to download when the folder has no compose.yaml
+  --mcp          only print the settings for connecting AI assistants (MCP); changes nothing
   -h, --help     this text
 
 Re-running is safe: it keeps compose.yaml, .env and all data, and starts what is stopped.
@@ -46,6 +52,7 @@ while [ $# -gt 0 ]; do
     --port) [ $# -ge 2 ] || fail "--port needs a value"; PORT=$2; shift 2 ;;
     --url) [ $# -ge 2 ] || fail "--url needs a value"; URL=$2; shift 2 ;;
     --version) [ $# -ge 2 ] || fail "--version needs a value"; VERSION=$2; shift 2 ;;
+    --mcp) MCP_ONLY=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; fail "unknown option: $1" ;;
   esac
@@ -115,6 +122,123 @@ set_env() {
 }
 
 compose() { docker compose "$@"; }
+
+# read_env KEY: KEY's value in .env, last one wins as in Compose; empty when unset.
+read_env() {
+  [ -f .env ] || return 0
+  sed -n "s/^$1=//p" .env | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+# --- AI assistants (PRD 10 MCP-18) -------------------------------------------------------------
+# The tools run in the web app (/api/v1/assistant/<tool>). @traceoptix/mcp is only the local
+# connector the AI client launches over stdio, so it runs where the AI client runs: on each
+# user's own machine, and on this server when its operator is also a user. So there are two settings: localhost for this machine, and
+# the public HTTPS address for everyone else. No token is ever created, read or printed here.
+
+TOKEN_PLACEHOLDER="PASTE_YOUR_OWN_TOKEN_HERE"
+
+mcp_package() {
+  case "$MCP_VERSION" in
+    [0-9]*.[0-9]*.[0-9]*) printf '@traceoptix/mcp@%s' "$MCP_VERSION" ;;
+    *) printf '@traceoptix/mcp' ;;
+  esac
+}
+
+# mcp_settings URL LOOPBACK: the client entry, in the mcpServers shape most clients read.
+mcp_settings() {
+  local_flag=""
+  [ "$2" = yes ] && local_flag=',
+        "TRACEOPTIX_ALLOW_LOCAL_HTTP": "true"'
+  cat <<SETTINGS
+{
+  "mcpServers": {
+    "traceoptix": {
+      "command": "npx",
+      "args": ["-y", "$(mcp_package)"],
+      "env": {
+        "TRACEOPTIX_URL": "$1",
+        "TRACEOPTIX_PAT": "$TOKEN_PLACEHOLDER"$local_flag
+      }
+    }
+  }
+}
+SETTINGS
+}
+
+# mcp_block LOCAL_URL PUBLIC_URL: LOCAL_URL is empty when this machine cannot reach the proxy on
+# loopback (TRACEOPTIX_BIND pinned to another address).
+mcp_block() {
+  local_url=$1
+  public_url=$2
+  sign_in=${public_url:-$local_url}
+  step "Connect an AI assistant (MCP)"
+  cat <<INTRO
+TraceOptix lets an AI client (Claude, VS Code, ChatGPT) answer questions from your test history
+over MCP: why a build failed and since when, which tests are flaky, what changed between two
+runs. With your approval it can also triage, quarantine or link an issue. It acts as you, with
+your own token. Test data goes from TraceOptix to the AI client you choose, and from there to
+that client's model provider.
+
+The tools run in this installation. Each AI client reaches them through a small local connector,
+@traceoptix/mcp, started by the client on the user's own machine (Node.js 22 or later there).
+Each user, on their own machine:
+  1. Sign in at ${sign_in:-your TraceOptix address}
+  2. Create a personal access token: ${sign_in:-<address>}/preferences/personal-access
+  3. Add the settings below to the AI client, with your token in place of $TOKEN_PLACEHOLDER.
+     Never share a token between people or machines.
+INTRO
+  if [ -n "$local_url" ]; then
+    printf '
+-- On this machine (if you use TraceOptix here too) --
+'
+    mcp_settings "$local_url" yes
+    say "TRACEOPTIX_ALLOW_LOCAL_HTTP is safe only because localhost never leaves this machine."
+  fi
+  printf '
+-- On everyone else'"'"'s machine --
+'
+  case "$public_url" in
+    https://*)
+      mcp_settings "$public_url" no ;;
+    "")
+      say "Set the HTTPS address people use first: sh run-setup.sh --url https://traceoptix.example.com"
+      say "(README: \"HTTPS on a server\"), then print these settings with: sh run-setup.sh --mcp" ;;
+    http://localhost | http://localhost:* | http://127.0.0.1 | http://127.0.0.1:*)
+      say "The address is localhost, so only this machine can connect. For other machines, set an"
+      say "HTTPS address (README: \"HTTPS on a server\") and run: sh run-setup.sh --mcp" ;;
+    *)
+      say "$public_url is plain HTTP. The connector refuses it, because the token would cross the"
+      say "network unencrypted. Serve TraceOptix over HTTPS (README: \"HTTPS on a server\"), set"
+      say "TRACEOPTIX_URL to the https:// address, then run: sh run-setup.sh --mcp" ;;
+  esac
+  cat <<OUTRO
+
+Claude Desktop, Claude Code and most clients read "mcpServers" as above. VS Code puts the same
+entry under "servers" with "type": "stdio". Every client, step by step: ${sign_in:-<address>}/docs/integrations/mcp
+OUTRO
+}
+
+# mcp_addresses: sets LOCAL_URL and PUBLIC_URL from the flags, .env and (when running) Compose.
+mcp_addresses() {
+  PUBLIC_URL=${URL:-$(read_env TRACEOPTIX_URL)}
+  [ -n "$PUBLIC_URL" ] || PUBLIC_URL=$(read_env AUTH_URL)
+  PUBLIC_URL=${PUBLIC_URL%/}
+  port=${PORT:-$(read_env TRACEOPTIX_PORT)}
+  port=${port:-3000}
+  bind=$(read_env TRACEOPTIX_BIND)
+  case "${bind:-0.0.0.0}" in
+    0.0.0.0 | 127.0.0.1 | localhost | "::" | "[::]") LOCAL_URL="http://localhost:$port" ;;
+    *) LOCAL_URL="" ;;
+  esac
+}
+
+if [ -n "$MCP_ONLY" ]; then
+  [ -d "$DIR" ] || fail "no such folder: $DIR"
+  cd "$DIR"
+  mcp_addresses
+  mcp_block "$LOCAL_URL" "$PUBLIC_URL"
+  exit 0
+fi
 
 # --- 1. Docker ---------------------------------------------------------------------------------
 
@@ -225,6 +349,11 @@ The password above works once; you will choose a new one.
   docker compose logs -f web   follow the app's log
   docker compose down          stop (data and secrets are kept)
   sh run-setup.sh              start again, or upgrade after replacing compose.yaml
+  sh run-setup.sh --mcp        show the AI-assistant settings below again
 
 Back up the setup volume with your data: it holds the generated secrets.
 DONE
+
+mcp_addresses
+[ "$host" = 127.0.0.1 ] && LOCAL_URL="http://localhost:$published" || LOCAL_URL=""
+mcp_block "$LOCAL_URL" "$PUBLIC_URL"
