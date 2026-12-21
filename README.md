@@ -11,6 +11,7 @@ generated on the first run.
 
 - [Requirements](#requirements)
 - [Images](#images)
+- [In one go: `run-setup.sh`](#in-one-go-run-setupsh)
 - [Quick start](#quick-start)
 - [Configuration](#configuration)
 - [HTTPS on a server](#https-on-a-server)
@@ -25,6 +26,7 @@ generated on the first run.
 | File | Purpose |
 | --- | --- |
 | `compose.yaml` | The installation. Required. |
+| `run-setup.sh` | Optional: checks this machine, then runs the quick start in one go. |
 | `.env.example` | Every optional setting, documented. Copy to `.env` to change one. |
 | `compose.caddy.yaml`, `Caddyfile` | Optional overlay: automatic HTTPS certificates. |
 | `operations.md` | Full operations reference: start-up order, health, capacity, retention, upgrades, rollback, recovery. |
@@ -57,6 +59,34 @@ else is needed to install it.
 
 Compose also pulls four standard images, pinned in `compose.yaml`: `postgres:17-alpine`,
 `redis:8.4-alpine`, `rustfs/rustfs:1.1.0` and `caddy:2.10-alpine`.
+
+## In one go: `run-setup.sh`
+
+One command checks Docker, downloads this release's `compose.yaml` (verified against the release's
+`SHA256SUMS`), pulls the images, starts everything, checks health, and prints the first
+administrator's sign-in:
+
+```bash
+mkdir traceoptix && cd traceoptix
+curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/v0.1.0-rc.2/run-setup.sh
+sh run-setup.sh
+```
+
+Options, all optional; `--port` and `--url` are saved to `.env`:
+
+| Option | Effect |
+| --- | --- |
+| `--port 8080` | Serve on another port (default 3000). |
+| `--url https://traceoptix.example.com` | The public address (`TRACEOPTIX_URL`). |
+| `--dir /srv/traceoptix` | Install into that folder instead of the current one. |
+| `--version V` | Download another release's `compose.yaml`. |
+
+It stops with a plain message, before changing anything, when Docker is missing or older than
+Engine 26 / Compose 2.30, or when the release has no image for this machine's architecture. It
+never uses `sudo`. Re-running is safe: it keeps `compose.yaml`, `.env` and every volume, and starts
+whatever is stopped, so it is also how you start again after `docker compose down` or after
+replacing `compose.yaml` to [upgrade](#upgrades). Each step is one of the quick-start commands
+below; read the script before running it if you prefer, it is short.
 
 ## Quick start
 
