@@ -48,14 +48,12 @@ Run every command below **in the folder that holds `compose.yaml`**.
 | [`docker.io/nityanarayan44/traceoptix-web`](https://hub.docker.com/r/nityanarayan44/traceoptix-web) | The web app and API |
 | [`docker.io/nityanarayan44/traceoptix-worker`](https://hub.docker.com/r/nityanarayan44/traceoptix-worker) | Ingest, licence refresh, maintenance, and the one-off setup, migration and first-administrator jobs |
 
-Both are public. Each release is an exact version `X.Y.Z` that never changes once published, for
-`linux/amd64` and `linux/arm64`. Web and worker always run the same version. Install an exact
+Both are public. Each release is an exact version (`MAJOR.MINOR.PATCH`, optionally `-rc.N`) that never changes once published. Final releases cover `linux/amd64` and `linux/arm64`; a
+release candidate may cover one, named in its release notes. Web and worker always run the same version. Install an exact
 version, not `latest`, so a restart never changes what runs.
 
-> **Availability.** The first release that supports this zero-configuration setup is not on
-> Docker Hub yet. The only tag there today, `0.1.0-rc.1`, is an earlier arm64-only preview without
-> generated secrets: it does not start with this `compose.yaml`. The steps below are final; use
-> them with the first release listed on the Docker Hub pages.
+This guide is for release **0.1.0-rc.2**. Its `compose.yaml` names that version's images, so nothing
+else is needed to install it.
 
 Compose also pulls four standard images, pinned in `compose.yaml`: `postgres:17-alpine`,
 `redis:8.4-alpine`, `rustfs/rustfs:1.1.0` and `caddy:2.10-alpine`.
@@ -63,25 +61,21 @@ Compose also pulls four standard images, pinned in `compose.yaml`: `postgres:17-
 ## Quick start
 
 ```bash
-# 1. Get compose.yaml into an empty folder
+# 1. Get this release's compose.yaml into an empty folder
 mkdir traceoptix && cd traceoptix
-curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/vX.Y.Z/compose.yaml
+curl -fsSLO https://github.com/traceoptix/traceoptix-web-app/releases/download/v0.1.0-rc.2/compose.yaml
 
-# 2. Name the release's images (the only setting the first start needs)
-cat > .env <<'EOF'
-TRACEOPTIX_WEB_IMAGE=docker.io/nityanarayan44/traceoptix-web:X.Y.Z
-TRACEOPTIX_WORKER_IMAGE=docker.io/nityanarayan44/traceoptix-worker:X.Y.Z
-EOF
-chmod 600 .env
-
-# 3. Download and start
+# 2. Download the images and start (a few minutes the first time)
 docker compose pull
 docker compose up -d --wait
 
-# 4. Check, and read the first administrator's one-time password
+# 3. Check, and read the first administrator's one-time password
 curl -fsS http://localhost:3000/api/health          # {"status":"ok"}
 docker compose logs bootstrap-admin
 ```
+
+Or clone this repository at the release tag instead of downloading one file:
+`git clone --branch v0.1.0-rc.2 https://github.com/traceoptix/traceoptix-web-app.git traceoptix`.
 
 Open `http://localhost:3000` (or this machine's address on port 3000), sign in with the printed
 email and password, and choose a new password. Then activate the free tier under
@@ -112,7 +106,7 @@ Settings live in the optional, private `.env` beside `compose.yaml`. Copy `.env.
 documents every setting, change what you need, and apply it:
 
 ```bash
-cp .env.example .env && chmod 600 .env   # first time only; keep your image lines
+cp .env.example .env && chmod 600 .env   # first time only
 docker compose up -d                      # recreates only what changed
 ```
 
@@ -122,7 +116,7 @@ Set these before other people rely on the installation:
 | --- | --- |
 | `TRACEOPTIX_URL` | The address people use, e.g. `https://traceoptix.example.com`. Pins sign-in, the CSRF check, file links and Google's callback to it. Unset, the request's Host header is trusted. |
 | `TRACEOPTIX_SUPER_ADMIN_EMAILS` | Comma-separated super administrators you control. Unset, the first-login account is the only one. |
-| `TRACEOPTIX_WEB_IMAGE`, `TRACEOPTIX_WORKER_IMAGE` | The exact release (tag or `@sha256:` digest). |
+| `TRACEOPTIX_WEB_IMAGE`, `TRACEOPTIX_WORKER_IMAGE` | Only to run a version other than this release's, or to pin by `@sha256:` digest. |
 | `TRACEOPTIX_PORT` | The published port, if not 3000. |
 
 Generated secrets (database, Redis, storage, session and token keys) need no action. A value set
@@ -247,8 +241,9 @@ and secrets volume permanently.
 ## Upgrades
 
 1. [Back up](#backups) and read the release notes.
-2. Set both image references in `.env` to the new version, and replace `compose.yaml` with the
-   new release's copy.
+2. Replace `compose.yaml` with the new release's copy (it names the new images). If `.env` sets
+   `TRACEOPTIX_WEB_IMAGE` or `TRACEOPTIX_WORKER_IMAGE`, change both to the new version or remove
+   them.
 3. Pull and start:
 
    ```bash

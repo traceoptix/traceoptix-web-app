@@ -84,7 +84,7 @@ services:
     # value in .env win, and stops rather than generate over existing data whose secrets are lost.
     # Root, because the database directory is mode 0700, but with every capability dropped except
     # reading through permissions, no network, and the data volumes read-only.
-    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    image: ${TRACEOPTIX_WORKER_IMAGE:-docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.2}
     pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
     restart: "no"
     user: "0:10500"
@@ -282,7 +282,7 @@ services:
     command: ["/bin/sh", "/config/rustfs-init.sh"]
 
   migrate:
-    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    image: ${TRACEOPTIX_WORKER_IMAGE:-docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.2}
     pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
     restart: "no"
     init: true
@@ -331,7 +331,7 @@ services:
     command: ["psql", "-X", "-f", "/config/postgres-runtime-grants.sql"]
 
   bootstrap-admin:
-    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    image: ${TRACEOPTIX_WORKER_IMAGE:-docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.2}
     pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
     restart: "no"
     init: true
@@ -369,7 +369,7 @@ services:
 
   maintenance:
     <<: [*container-defaults, *secrets-group, *load-secrets]
-    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    image: ${TRACEOPTIX_WORKER_IMAGE:-docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.2}
     pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
     environment: *maintenance-environment
     volumes:
@@ -386,7 +386,7 @@ services:
 
   web:
     <<: [*container-defaults, *secrets-group, *load-secrets]
-    image: ${TRACEOPTIX_WEB_IMAGE:-traceoptix-web:local}
+    image: ${TRACEOPTIX_WEB_IMAGE:-docker.io/nityanarayan44/traceoptix-web:0.1.0-rc.2}
     pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
     command: ["node", "src/apps/web/server.js"]
     volumes:
@@ -434,7 +434,7 @@ services:
 
   worker:
     <<: [*container-defaults, *secrets-group, *load-secrets]
-    image: ${TRACEOPTIX_WORKER_IMAGE:-traceoptix-worker:local}
+    image: ${TRACEOPTIX_WORKER_IMAGE:-docker.io/nityanarayan44/traceoptix-worker:0.1.0-rc.2}
     pull_policy: ${TRACEOPTIX_PULL_POLICY:-missing}
     command: ["node", "dist/src/index.js"]
     volumes:
